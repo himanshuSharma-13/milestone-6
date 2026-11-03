@@ -15,16 +15,19 @@ FIRST = ["Alex", "Sam", "Jordan", "Taylor", "Casey", "Morgan", "Jamie", "Robin"]
 LAST = ["Smith", "Patel", "Jones", "Brown", "Ali", "Khan", "Wilson", "Clark"]
 ACTIVITIES = [("DL", f"DL{i:02d}") for i in range(1, 11)] + [("MOB", "MOB01"), ("MOB", "MOB02")]
 
+# Demo scoring rule: 0-7 has no award, 8-11 is standard, 12+ is enhanced.
 def band(points):
     return "ENHANCED" if points >= 12 else "STANDARD" if points >= 8 else "NO_AWARD"
 
 def label(value):
+    # Write equivalent labels in different forms to exercise SQL normalization.
     return R.choice({"ENHANCED": ["Enhanced", "ENH", "enhanced rate"],
                      "STANDARD": ["Standard", "STD", "standard rate"],
                      "NO_AWARD": ["No award", "NONE", "no award"]}[value])
 
 cases, scores, people = [], [], []
 start = date(2025, 1, 1)
+# Each iteration creates one case, twelve activity scores, and one people row.
 for n in range(1, 3201):
     case_id = f"C{n:05d}"
     assessor_id = f"A{1 + (n * 17) % 40:03d}"
@@ -39,6 +42,8 @@ for n in range(1, 3201):
     condition = R.choices(CONDITIONS,
         [1, 6 if region == "North" else 1, 1, 1] if region == "North" else
         [1, 1 if region == "South" else 2, 1, 2])[0]
+    # Activity points are the source used later to check the reported totals.
+    # The mental-health/daily-living branch gives the fairness demo case mix.
     activity_points = {}
     for component, activity in ACTIVITIES:
         weights = [0.52, 0.25, 0.14, 0.07, 0.02] if condition == "mental health" and component == "DL" else [0.68, 0.19, 0.09, 0.035, 0.005]
@@ -46,7 +51,8 @@ for n in range(1, 3201):
         activity_points[component] = activity_points.get(component, 0) + points
         scores.append([case_id, component, activity, points])
     dl, mob = activity_points["DL"], activity_points["MOB"]
-    # Seed a modest number of deliberate quality exceptions.
+    # Every 43rd reported total is two points too high and should quarantine.
+    # Every 59th recorded band differs from its points but remains for QA review.
     reported_dl = dl + (2 if n % 43 == 0 else 0)
     reported_mob = mob
     dl_band = band(dl)
@@ -60,6 +66,8 @@ for n in range(1, 3201):
     appeal = n % 13 == 0 and not is_open
     mr_overturned = int(mr and R.random() < (0.27 if n % 7 == 0 else 0.12))
     appeal_overturned = int(appeal and R.random() < 0.17)
+    # Every 47th assessment date is blank; every 101st decision date precedes
+    # referral. These deliberate defects test the quarantine rules.
     row = [case_id, claimant_id, assessor_id, region, assessment_type,
            referral.isoformat(), "" if n % 47 == 0 else assessment.isoformat(),
            "" if is_open else ((referral - timedelta(days=2)).isoformat() if n % 101 == 0 else decision.isoformat()),
@@ -76,10 +84,12 @@ for n in range(1, 3201):
                    referral.isoformat()])
 
 # A later duplicate wins. Duplicate is intentional, even if values are unchanged.
+# This tests whether the latest-row stage returns 3,200 distinct cases.
 for n in range(1, 33):
     cases.append(cases[n - 1].copy())
 
 def write(name, header, rows):
+    # Use the same fixed column order expected by the positional SQL COPY.
     with (OUT / name).open("w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(header)

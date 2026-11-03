@@ -1,4 +1,6 @@
 -- Run as ACCOUNTADMIN (or a role allowed to create DB, warehouse and monitor).
+-- Walkthrough: this file creates a small, cost-capped landing area, then loads
+-- the three generated CSVs without changing their values.
 CREATE WAREHOUSE IF NOT EXISTS PIP_WH WAREHOUSE_SIZE = 'X-SMALL'
   AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
 CREATE OR REPLACE RESOURCE MONITOR PIP_MONITOR WITH CREDIT_QUOTA = 20
@@ -6,6 +8,8 @@ CREATE OR REPLACE RESOURCE MONITOR PIP_MONITOR WITH CREDIT_QUOTA = 20
   TRIGGERS ON 75 PERCENT DO NOTIFY ON 100 PERCENT DO SUSPEND;
 ALTER WAREHOUSE PIP_WH SET RESOURCE_MONITOR = PIP_MONITOR;
 CREATE DATABASE IF NOT EXISTS PIP_QUALITY;
+-- RAW stores uploads; STAGING cleans them; CORE holds reusable case facts;
+-- MART holds the review outputs; SECURITY contains access rules.
 CREATE SCHEMA IF NOT EXISTS PIP_QUALITY.RAW;
 CREATE SCHEMA IF NOT EXISTS PIP_QUALITY.STAGING;
 CREATE SCHEMA IF NOT EXISTS PIP_QUALITY.CORE;
@@ -13,6 +17,8 @@ CREATE SCHEMA IF NOT EXISTS PIP_QUALITY.MART;
 CREATE SCHEMA IF NOT EXISTS PIP_QUALITY.SECURITY;
 USE DATABASE PIP_QUALITY;
 USE WAREHOUSE PIP_WH;
+-- An empty CSV field becomes NULL. The raw columns stay VARCHAR so bad dates,
+-- numbers, or labels can be counted before STAGING tries to convert them.
 CREATE FILE FORMAT IF NOT EXISTS RAW.CSV_FMT TYPE = CSV SKIP_HEADER = 1
   FIELD_OPTIONALLY_ENCLOSED_BY = '"' NULL_IF = ('');
 CREATE STAGE IF NOT EXISTS RAW.INPUT_STAGE FILE_FORMAT = (FORMAT_NAME = 'PIP_QUALITY.RAW.CSV_FMT');
@@ -29,10 +35,12 @@ CREATE TABLE IF NOT EXISTS RAW.CASES (
   condition_category VARCHAR, source_type VARCHAR,
   source_file VARCHAR, source_row NUMBER, loaded_at TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
 );
+-- Activity rows have a finer grain: one case, one component, one activity.
 CREATE TABLE IF NOT EXISTS RAW.ACTIVITY_SCORES (
   case_id VARCHAR, component VARCHAR, activity VARCHAR, points VARCHAR,
   source_file VARCHAR, source_row NUMBER, loaded_at TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
 );
+-- PEOPLE carries identifiers and the assessor's team assignment at referral.
 CREATE TABLE IF NOT EXISTS RAW.PEOPLE (
   case_id VARCHAR, claimant_id VARCHAR, claimant_name VARCHAR, ni_number VARCHAR,
   date_of_birth VARCHAR, health_condition VARCHAR, assessor_id VARCHAR,
@@ -42,6 +50,7 @@ CREATE TABLE IF NOT EXISTS RAW.PEOPLE (
 
 -- Keep source file and row number on every raw record so duplicate or rejected
 -- rows can be traced back to the uploaded CSV.
+-- Abort a COPY on parse errors instead of silently skipping malformed rows.
 COPY INTO RAW.CASES (case_id, claimant_id, assessor_id, region, assessment_type,
   referral_date, assessment_date, decision_date, dl_points, mob_points,
   dl_decision, mob_decision, mr_flag, mr_overturned, appeal_flag,

@@ -1,6 +1,8 @@
 -- Run once only if the old stream/task pipeline is already deployed.
 -- RAW data stays in place; 01_pipeline.sql rebuilds these three STAGING objects.
+-- Review every DROP before running this against an existing demo account.
 USE DATABASE PIP_QUALITY;
+-- Remove scheduled refreshes before removing the streams and old tables.
 DROP TASK IF EXISTS STAGING.REFRESH_CASES;
 DROP TASK IF EXISTS STAGING.REFRESH_ACTIVITY;
 DROP TASK IF EXISTS STAGING.REFRESH_PEOPLE;
