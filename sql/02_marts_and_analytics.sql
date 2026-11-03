@@ -20,6 +20,7 @@ SELECT component, award_level, region, assessor_id, assessment_type,
 FROM outcomes GROUP BY 1,2,3,4,5;
 
 CREATE OR REPLACE VIEW MART.OVERTURN_RATES AS
+-- Count only challenged cases in each stage's denominator.
 SELECT 'MANDATORY_RECONSIDERATION' stage, SUM(mr_overturned) overturned,
  SUM(mr_flag) challenges, SUM(mr_overturned)/NULLIF(SUM(mr_flag),0) overturn_rate
 FROM CORE.FACT_CASE
@@ -28,6 +29,7 @@ SELECT 'APPEAL', SUM(appeal_overturned), SUM(appeal_flag),
  SUM(appeal_overturned)/NULLIF(SUM(appeal_flag),0) FROM CORE.FACT_CASE;
 
 CREATE OR REPLACE VIEW MART.AT_RISK_CASES AS
+-- Start review five days before the assumed 40-calendar-day turnaround target.
 SELECT case_id, assessor_id, team_id, region, assessment_type, referral_date,
  DATEDIFF('DAY',referral_date,CURRENT_DATE()) AS days_open,
  40 - DATEDIFF('DAY',referral_date,CURRENT_DATE()) AS days_to_target
@@ -45,10 +47,12 @@ FROM CORE.FACT_CASE GROUP BY 1,2;
 -- These are descriptive control limits, not assessor performance judgments.
 CREATE OR REPLACE VIEW MART.FUNNEL AS
 WITH cells AS (
+ -- Estimate a pooled award rate for each assessment type and condition mix cell.
  SELECT assessment_type, condition_category, AVG(IFF(dl_decision='NO_AWARD',0,1)) p
  FROM CORE.FACT_CASE WHERE status='CLOSED'
  GROUP BY 1,2
 ), per_assessor AS (
+ -- Sum each case's expected probability and Bernoulli variance for limits.
  SELECT o.assessor_id, COUNT(*) n,
   SUM(IFF(o.dl_decision='NO_AWARD',0,1)) observed_awards,
   SUM(c.p) expected_awards, SUM(c.p*(1-c.p)) binomial_variance
@@ -87,6 +91,7 @@ CREATE OR REPLACE PROCEDURE MART.DRAW_AUDIT_SAMPLE(P_MONTH DATE)
 RETURNS VARCHAR LANGUAGE SQL EXECUTE AS OWNER AS
 $$
 BEGIN
+ -- Returning early keeps an existing month's sample fixed on reruns.
  IF (EXISTS (SELECT 1 FROM MART.AUDIT_SAMPLE WHERE sample_month = :P_MONTH)) THEN
    RETURN 'Already drawn: immutable by procedure';
  END IF;
@@ -98,6 +103,7 @@ BEGIN
   FROM CORE.FACT_CASE
   WHERE DATE_TRUNC('MONTH',decision_date)::DATE = :P_MONTH
  ), ranked AS (
+  -- Hash ordering is repeatable within each stratum for the same month and seed.
   SELECT *, ROW_NUMBER() OVER (PARTITION BY region,assessment_type,outcome,risk_flag
       ORDER BY HASH(case_id,'PIP_AUDIT_V1',:P_MONTH)) AS rn,
    COUNT(*) OVER (PARTITION BY region,assessment_type,outcome,risk_flag) AS stratum_n

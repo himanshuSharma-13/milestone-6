@@ -4,6 +4,7 @@ import random
 from datetime import date, timedelta
 from pathlib import Path
 
+# A fixed seed makes the CSVs and the local evidence reproducible.
 R = random.Random(20261029)
 OUT = Path(__file__).resolve().parents[1] / "data"
 OUT.mkdir(exist_ok=True)
@@ -33,6 +34,8 @@ for n in range(1, 3201):
     decision = min(date(2026, 10, 30), assessment + timedelta(days=R.randrange(1, 18)))
     region = R.choice(REGIONS)
     assessment_type = R.choice(TYPES)
+    # Deliberately vary condition mix by region so raw regional rates need
+    # case-mix context when discussing fairness.
     condition = R.choices(CONDITIONS,
         [1, 6 if region == "North" else 1, 1, 1] if region == "North" else
         [1, 1 if region == "South" else 2, 1, 2])[0]
@@ -50,6 +53,8 @@ for n in range(1, 3201):
     mob_band = band(mob)
     if n % 59 == 0:
         dl_band = "STANDARD" if dl_band != "STANDARD" else "ENHANCED"
+    # Open cases have no decision or challenge outcome. The other patterns
+    # create enough challenged cases to exercise the review scorecard.
     is_open = n % 19 == 0
     mr = n % 5 == 0 and not is_open
     appeal = n % 13 == 0 and not is_open
@@ -63,6 +68,7 @@ for n in range(1, 3201):
            "OPEN" if is_open else "CLOSED", R.randrange(1, 6),
            R.randrange(20, 101), condition, assessment_type]
     cases.append(row)
+    # A001 changes teams in 2026 to exercise the type-2 assessor join.
     team = "TEAM_B" if assessor_id == "A001" and referral >= date(2026, 1, 1) else ("TEAM_A" if int(assessor_id[1:]) % 2 else "TEAM_B")
     people.append([case_id, claimant_id, R.choice(FIRST) + " " + R.choice(LAST),
                    f"QQ{n % 1000000:06d}C", (date(1945, 1, 1) + timedelta(days=R.randrange(22000))).isoformat(),

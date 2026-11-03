@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS RAW.PEOPLE (
   source_file VARCHAR, source_row NUMBER, loaded_at TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
 );
 
+-- Keep source file and row number on every raw record so duplicate or rejected
+-- rows can be traced back to the uploaded CSV.
 COPY INTO RAW.CASES (case_id, claimant_id, assessor_id, region, assessment_type,
   referral_date, assessment_date, decision_date, dl_points, mob_points,
   dl_decision, mob_decision, mr_flag, mr_overturned, appeal_flag,

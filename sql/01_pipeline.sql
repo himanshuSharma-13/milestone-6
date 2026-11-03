@@ -32,6 +32,8 @@ SELECT case_id, claimant_id, claimant_name, ni_number,
   TRY_TO_DATE(valid_from) AS valid_from
 FROM STAGING.PEOPLE_LATEST;
 
+-- Normalize raw text and labels before applying quality rules. TRY_TO_* turns
+-- malformed values into NULL so the row can be inspected in QUARANTINE.
 CREATE OR REPLACE VIEW STAGING.CASES_STANDARDIZED AS
 WITH normalized AS (
  SELECT c.case_id, c.claimant_id, c.assessor_id, c.region,
@@ -56,6 +58,7 @@ WITH normalized AS (
   p.assessor_name
  FROM STAGING.CASES_LATEST c LEFT JOIN STAGING.PEOPLE p ON c.case_id = p.case_id
 ), totals AS (
+ -- The expected grain is 12 activities per case: ten daily living, two mobility.
  SELECT case_id,
   SUM(IFF(component='DL',points,0)) AS dl_activity_points,
   SUM(IFF(component='MOB',points,0)) AS mob_activity_points,
@@ -63,6 +66,7 @@ WITH normalized AS (
  FROM STAGING.ACTIVITY GROUP BY case_id
 )
 SELECT n.*, t.dl_activity_points, t.mob_activity_points, t.activity_count,
+ -- The first matching rule becomes the single reason reported for this case.
  CASE WHEN n.case_id IS NULL OR n.claimant_id IS NULL OR n.assessor_id IS NULL THEN 'MISSING_KEY'
       WHEN n.referral_date IS NULL OR n.assessment_date IS NULL
         OR (n.status='CLOSED' AND n.decision_date IS NULL) THEN 'MISSING_DATE'
@@ -71,6 +75,7 @@ SELECT n.*, t.dl_activity_points, t.mob_activity_points, t.activity_count,
       WHEN t.activity_count <> 12 OR t.activity_count IS NULL THEN 'MISSING_ACTIVITY'
       WHEN n.dl_points <> t.dl_activity_points OR n.mob_points <> t.mob_activity_points THEN 'POINTS_MISMATCH'
       ELSE NULL END AS quarantine_reason,
+ -- A band mismatch remains available for human QA rather than being discarded.
  IFF(n.status='CLOSED' AND (n.dl_decision <> CASE WHEN t.dl_activity_points >= 12 THEN 'ENHANCED'
                               WHEN t.dl_activity_points >= 8 THEN 'STANDARD' ELSE 'NO_AWARD' END
      OR n.mob_decision <> CASE WHEN t.mob_activity_points >= 12 THEN 'ENHANCED'
@@ -83,6 +88,7 @@ SELECT * FROM STAGING.CASES_STANDARDIZED WHERE quarantine_reason IS NOT NULL;
 CREATE OR REPLACE VIEW STAGING.VALID_CASES AS
 SELECT * FROM STAGING.CASES_STANDARDIZED WHERE quarantine_reason IS NULL;
 
+-- Stable hash keys let the dimensions and fact views join without persisted IDs.
 CREATE OR REPLACE VIEW CORE.DIM_REGION AS
 SELECT HASH(region) AS region_key, region FROM (SELECT DISTINCT region FROM STAGING.VALID_CASES);
 CREATE OR REPLACE VIEW CORE.DIM_ASSESSMENT_TYPE AS
@@ -111,6 +117,7 @@ WITH versions AS (
 )
 SELECT HASH(assessor_id,team_id) assessor_key, assessor_id, assessor_name, team_id,
  effective_from,
+ -- The next assignment starts the end of this version's half-open date range.
  LEAD(effective_from) OVER (PARTITION BY assessor_id ORDER BY effective_from) AS effective_to,
  IFF(LEAD(effective_from) OVER (PARTITION BY assessor_id ORDER BY effective_from) IS NULL,1,0) AS is_current
 FROM versions;

@@ -29,6 +29,7 @@ people = {x["case_id"]: x for x in rows("people.csv")}
 activities = defaultdict(dict)
 for x in rows("activity_scores.csv"):
     activities[x["case_id"]][x["activity"]] = (x["component"], int(x["points"]))
+# Later rows replace earlier rows for the same case, mirroring STAGING.CASES_LATEST.
 latest = {x["case_id"]: x for x in raw}
 reasons = Counter()
 valid = []
@@ -37,6 +38,8 @@ for c in latest.values():
     totals = {k: sum(p for comp, p in a.values() if comp == k) for k in ("DL", "MOB")}
     referral = date.fromisoformat(c["referral_date"])
     decision = date.fromisoformat(c["decision_date"]) if c["decision_date"] else None
+    # Assign one quarantine reason in priority order; the SQL view uses the
+    # same order so a case is counted once in the reason breakdown.
     reason = ("MISSING_DATE" if not c["assessment_date"] or (c["status"] == "CLOSED" and not decision)
               else "DATE_ORDER" if decision and decision < referral
               else "INVALID_LABEL" if c["status"] == "CLOSED" and (not normalize(c["dl_decision"]) or not normalize(c["mob_decision"]))
@@ -69,6 +72,7 @@ quality = {"raw_rows": len(raw), "distinct_cases": len(latest),
                 (c["dl_decision"] not in ("NO_AWARD","STANDARD","ENHANCED") or
                  c["mob_decision"] not in ("NO_AWARD","STANDARD","ENHANCED")) for c in valid)}
 
+# Sample a fixed decision month so regenerated evidence does not depend on today.
 month = date(2026, 10, 1)
 eligible = [c for c in closed if c["decision_date"].startswith("2026-10")]
 strata = defaultdict(list)
@@ -78,6 +82,8 @@ for c in eligible:
     strata[(c["region"],c["assessment_type"],c["dl_decision"],risk)].append(c)
 sample = []
 for key, group in strata.items():
+    # Rank within each region/type/outcome/risk stratum, then take 20% of
+    # high-risk cases or 10% of the base group, rounded up.
     group.sort(key=lambda c: hashlib.sha256(f"PIP_AUDIT_V1|{month}|{c['case_id']}".encode()).hexdigest())
     for c in group[:math.ceil(len(group) * (0.20 if key[3] else 0.10))]:
         sample.append({"sample_month": str(month), "case_id": c["case_id"], "region": key[0],
@@ -101,6 +107,8 @@ for region in sorted({c["region"] for c in closed}):
                             "condition_standardized_rate": round(standardized,4),
                             "mental_health_share": round(sum(c["condition_category"] == "mental health" for c in group)/len(group),4)}
 
+# Outcomes are observable only after a challenge; the held-out fifth is for
+# local evaluation and uses SHA-256 rather than Snowflake's HASH function.
 challenge = [c for c in closed if c["mr_flag"] == "1" or c["appeal_flag"] == "1"]
 heldout = [c for c in challenge if int(hashlib.sha256(c["case_id"].encode()).hexdigest(),16)%5 == 0]
 def score(c):
@@ -125,6 +133,8 @@ for lower in (0.0, 0.2, 0.4, 0.6, 0.8):
           "mean_predicted":round(sum(map(score,bucket))/len(bucket),4),
           "observed_rate":round(sum(c["mr_overturned"] == "1" or c["appeal_overturned"] == "1" for c in bucket)/len(bucket),4)})
 
+# Each assessor's expected awards use the pooled rate for each assessment
+# type/condition cell in that assessor's own caseload.
 cells = defaultdict(list)
 for c in closed:
     cells[(c["assessment_type"],c["condition_category"])].append(c)
